@@ -1,6 +1,7 @@
 import type { HcConfig } from "../config.js";
 import type { Request, Response } from "express";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { HttpError, HttpErrorCode } from "../lib/error.js";
 
 type HCAOAuthScope = {
   openid: boolean;
@@ -34,7 +35,7 @@ interface HcHHelperAuth {
 
 export const createAuth = (config: HcConfig): HcHHelperAuth => {
   const HCA_CLIENT_ID = config.hca.clientId;
-  const HCA_SECRET = config.hca.clientSecret;
+  const HCA_CLIENT_SECRET = config.hca.clientSecret;
   const HCA_REDIRECT_URI = config.hca.redirectUri;
 
   const buildScopeString = (scope: HCAOAuthScope): string => {
@@ -64,6 +65,25 @@ export const createAuth = (config: HcConfig): HcHHelperAuth => {
       !cookieState ||
       !state
     ) {
+      //   throw res.status(403).json({ message: "Invalid OAuth state" });
+      throw new HttpError(
+        403,
+        HttpErrorCode.InvalidOAuthState,
+        "Invalid OAuth state",
+      );
+    }
+
+    const expected = Buffer.from(cookieState);
+    const received = Buffer.from(state);
+    if (
+      expected.length !== received.length ||
+      !timingSafeEqual(expected, received)
+    ) {
+      throw new HttpError(
+        403,
+        HttpErrorCode.InvalidOAuthState,
+        "Invalid OAuth state",
+      );
     }
   };
 
@@ -91,8 +111,43 @@ export const createAuth = (config: HcConfig): HcHHelperAuth => {
       return { url } as LoginResult<typeof redirect & boolean>;
     },
 
-    handleLoginCallback: (req, res) => {
+    handleLoginCallback: async (req, res) => {
       const { code, state } = req.params;
+      validateOAuthState(
+        req,
+        res,
+        config.session?.cookieName || "something",
+        state as string,
+      );
+
+      //   if (!code) return res.status(400).json({ message: "Bad Request" });
+      if (!code)
+        throw new HttpError(
+          400,
+          HttpErrorCode.MissingOAuthCode,
+          "code is required",
+        );
+
+      const reqBody = {
+        client_id: HCA_CLIENT_ID,
+        redirect_uri: HCA_REDIRECT_URI,
+        client_secret: HCA_CLIENT_SECRET,
+        code,
+        grant_type: "authorization_code",
+      };
+
+      const oauthRes = await fetch("https://auth.hackclub.com/oauth/token", {
+        method: "POST",
+        body: JSON.stringify(reqBody),
+        headers: { "Content-Type": "application/json" },
+      });
+
+      if (oauthRes.status !== 200)
+        throw new HttpError(
+          500,
+          HttpErrorCode.OAuthExchangeFailed,
+          `Failed to exchange code for token: ${oauthRes.status} ${oauthRes.statusText}`,
+        );
     },
   };
 };
