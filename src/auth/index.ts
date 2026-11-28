@@ -20,8 +20,15 @@ type HCAOAuthScope = {
   phone: true;
 };
 
+type LoginResult<R extends boolean> = R extends true ? void : { url: string };
+
 interface HcHHelperAuth {
-  handleLogin: (req: Request, res: Response, scope: HCAOAuthScope) => void;
+  handleLogin: <R extends boolean = true>(
+    req: Request,
+    res: Response,
+    scope: HCAOAuthScope,
+    redirect?: R,
+  ) => LoginResult<R>;
   handleLoginCallback: (req: Request, res: Response) => void;
 }
 
@@ -41,9 +48,28 @@ export const createAuth = (config: HcConfig): HcHHelperAuth => {
     return state;
   };
 
+  const validateOAuthState = (
+    req: Request,
+    res: Response,
+    cookieName: string,
+    state: string | undefined,
+  ): void => {
+    const cookieState = req.cookies?.[cookieName];
+    // TODO: add cookies option
+    res.clearCookie(cookieName, {});
+
+    if (
+      typeof cookieState !== "string" ||
+      typeof state !== "string" ||
+      !cookieState ||
+      !state
+    ) {
+    }
+  };
+
   //   https://auth.hackclub.com/oauth/authorize?client_id=client_id&redirect_uri=redirect_uri&response_type=code&scope=email
   return {
-    handleLogin: (req, res, scope) => {
+    handleLogin: (req, res, scope, redirect) => {
       const state = createOAuthState(
         res,
         config.session?.cookieName || "something",
@@ -57,8 +83,16 @@ export const createAuth = (config: HcConfig): HcHHelperAuth => {
       });
 
       const url = `https://auth.hackclub.com/oauth/authorize?${params}`;
-      res.redirect(url);
+
+      if (redirect ?? true) {
+        res.redirect(url);
+        return undefined as LoginResult<typeof redirect & boolean>;
+      }
+      return { url } as LoginResult<typeof redirect & boolean>;
     },
-    handleLoginCallback: (req, res) => {},
+
+    handleLoginCallback: (req, res) => {
+      const { code, state } = req.params;
+    },
   };
 };
