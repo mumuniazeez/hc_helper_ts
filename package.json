@@ -1,0 +1,36 @@
+{
+  "name": "hc_helper_ts",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.23.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.23.0",
+  "type": "module",
+  "devDependencies": {
+    "@changesets/cli": "^3.1.0",
+    "@types/node": "^26.6.11",
+    "msw": "^3.0.8",
+    "publint": "^0.3.25",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "jose": "^6.2.18",
+    "lru-cache": "^11.5.3",
+    "p-queue": "^10.0.0",
+    "zod": "^4.6.7"
+  }
+}
