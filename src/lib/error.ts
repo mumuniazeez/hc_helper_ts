@@ -1,6 +1,6 @@
 export enum HttpErrorCode {
   InvalidOAuthState = "INVALID_OAUTH_STATE",
-  MissingOAuthCode = "MISSION_OAUTH_CODE",
+  MissingOAuthCode = "MISSING_OAUTH_CODE",
   OAuthExchangeFailed = "OAUTH_EXCHANGE_FAILED",
 }
 

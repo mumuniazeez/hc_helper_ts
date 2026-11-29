@@ -1,5 +1,14 @@
+import { createAuth } from "./auth/hca.js";
 import { configSchema, type HcConfig } from "./config.js";
 
-export function createHelper(config: HcConfig) {
+interface HCHelper {
+  auth: ReturnType<typeof createAuth>;
+}
+
+export function createHelper(config: HcConfig): HCHelper {
   const data = configSchema.parse(config);
+
+  return {
+    auth: createAuth(config),
+  };
 }
