@@ -1,24 +1,25 @@
 import { z } from "zod";
 
 export const configSchema = z.object({
-  baseUrl: z.url(),
   hca: z.object({
+    baseUrl: z.url(),
     clientId: z.string(),
     clientSecret: z.string(),
     redirectUri: z.url(),
     session: z.object({
       secret: z.string(),
-      cookieName: z.string().default("_Host-HCA-session"),
+      cookieName: z.string().default("__Host-HCA-session"),
       secure: z.boolean().default(true),
     }),
   }),
   hackatime: z.object({
+    baseUrl: z.url(),
     clientId: z.string(),
     clientSecret: z.string(),
     redirectUri: z.url(),
     session: z.object({
       secret: z.string(),
-      cookieName: z.string().default("_Host-Hackatime-session"),
+      cookieName: z.string().default("__Host-Hackatime-session"),
       secure: z.boolean().default(true),
     }),
   }),

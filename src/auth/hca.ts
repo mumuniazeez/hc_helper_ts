@@ -1,5 +1,9 @@
+import { z } from "zod";
 import type { HcConfig } from "../config.js";
-import type { Request, Response } from "express";
+import type {
+  Request as ExpressRequest,
+  Response as ExpressResponse,
+} from "express";
 import {
   createOAuthState,
   validateOAuthState,
@@ -7,109 +11,133 @@ import {
   HttpErrorCode,
 } from "../lib/index.js";
 
-type HCAOAuthScope = {
-  openid: boolean;
-  profile: boolean;
-  email: boolean;
-  name: boolean;
-  slack_id: boolean;
-  verification_status: boolean;
-
+export interface HCAOAuthScope {
+  openid?: boolean;
+  profile?: boolean;
+  email?: boolean;
+  name?: boolean;
+  slack_id?: boolean;
+  verification_status?: boolean;
   /** Requires permission from HQ to use */
-  basic_info: boolean;
+  basic_info?: boolean;
   /** Requires permission from HQ to use */
-  address: boolean;
+  address?: boolean;
   /** Requires permission from HQ to use */
-  legal_name: true;
+  legal_name?: boolean;
   /** Requires permission from HQ to use */
-  phone: true;
-};
+  phone?: boolean;
+}
 
 type LoginResult<R extends boolean> = R extends true ? void : { url: string };
 
-interface HcHHelperAuth {
+const tokenResponseSchema = z.object({
+  access_token: z.string(),
+  token_type: z.string().optional(),
+  expires_in: z.number().optional(),
+  refresh_token: z.string().optional(),
+});
+export type HCATokenResponse = z.infer<typeof tokenResponseSchema>;
+
+export interface HcHelperAuth {
   handleLogin: <R extends boolean = true>(
-    req: Request,
-    res: Response,
+    req: ExpressRequest,
+    res: ExpressResponse,
     scope: HCAOAuthScope,
     redirect?: R,
   ) => LoginResult<R>;
-  handleLoginCallback: (req: Request, res: Response) => void;
+  handleLoginCallback: (
+    req: ExpressRequest,
+    res: ExpressResponse,
+  ) => Promise<HCATokenResponse>;
 }
 
-export const createAuth = (config: HcConfig): HcHHelperAuth => {
-  const HCA_CLIENT_ID = config.hca.clientId;
-  const HCA_CLIENT_SECRET = config.hca.clientSecret;
-  const HCA_REDIRECT_URI = config.hca.redirectUri;
+const buildScopeString = (scope: HCAOAuthScope): string =>
+  Object.entries(scope)
+    .filter(([, enabled]) => enabled)
+    .map(([name]) => name)
+    .join(" ");
 
-  const buildScopeString = (scope: HCAOAuthScope): string => {
-    return `${scope.email ? "email" : ""} ${scope.name ? "name" : ""} ${scope.verification_status ? "verification_status" : ""} ${scope.slack_id ? "slack_id" : ""} ${scope.basic_info ? "basic_info" : ""} ${scope.address ? "address" : ""} ${scope.openid ? "openid" : ""} ${scope.legal_name ? "legal_name" : ""} ${scope.phone ? "phone" : ""} ${scope.profile ? "profile" : ""}`;
-  };
+export const createAuth = (config: HcConfig): HcHelperAuth => {
+  const { clientId, clientSecret, redirectUri, baseUrl, session } = config.hca;
+  const cookieName = session.cookieName; // default lives in the zod schema
 
-  return {
-    handleLogin: (req, res, scope, redirect) => {
-      const state = createOAuthState(
-        res,
-        config.hca.session.cookieName || "_Host-HCA-session",
+  function handleLogin<R extends boolean = true>(
+    req: ExpressRequest,
+    res: ExpressResponse,
+    scope: HCAOAuthScope,
+    redirect?: R,
+  ): LoginResult<R> {
+    const state = createOAuthState(res, cookieName!);
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: buildScopeString(scope),
+      state,
+    });
+    const url = `${baseUrl}/oauth/authorize?${params}`;
+
+    if (redirect ?? true) {
+      res.redirect(url);
+      return undefined as LoginResult<R>;
+    }
+    return { url } as LoginResult<R>;
+  }
+
+  async function handleLoginCallback(
+    req: ExpressRequest,
+    res: ExpressResponse,
+  ): Promise<HCATokenResponse> {
+    const { code, state, error } = req.query;
+
+    if (typeof error === "string") {
+      throw new HttpError(
+        400,
+        HttpErrorCode.OAuthExchangeFailed,
+        `Authorization failed: ${error}`,
       );
-      const params = new URLSearchParams({
-        client_id: HCA_CLIENT_ID,
-        redirect_uri: HCA_REDIRECT_URI,
-        response_type: "code",
-        scope: buildScopeString(scope),
-        state,
-      });
-
-      const url = `https://auth.hackclub.com/oauth/authorize?${params}`;
-
-      if (redirect ?? true) {
-        res.redirect(url);
-        return undefined as LoginResult<typeof redirect & boolean>;
-      }
-      return { url } as LoginResult<typeof redirect & boolean>;
-    },
-
-    handleLoginCallback: async (req, res) => {
-      const { code, state } = req.params;
-      validateOAuthState(
-        req,
-        res,
-        config.hca.session.cookieName || "_Host-HCA-session",
-        state as string,
+    }
+    if (typeof code !== "string" || typeof state !== "string") {
+      throw new HttpError(
+        400,
+        HttpErrorCode.MissingOAuthCode,
+        "code and state are required",
       );
+    }
 
-      //   if (!code) return res.status(400).json({ message: "Bad Request" });
-      if (!code)
-        throw new HttpError(
-          400,
-          HttpErrorCode.MissingOAuthCode,
-          "code is required",
-        );
+    validateOAuthState(req, res, cookieName!, state);
 
-      const reqBody = {
-        client_id: HCA_CLIENT_ID,
-        redirect_uri: HCA_REDIRECT_URI,
-        client_secret: HCA_CLIENT_SECRET,
-        code,
+    const oauthRes = await fetch(`${baseUrl}/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
         grant_type: "authorization_code",
-      };
+        code,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
 
-      const oauthRes = await fetch("https://auth.hackclub.com/oauth/token", {
-        method: "POST",
-        body: JSON.stringify(reqBody),
-        headers: { "Content-Type": "application/json" },
-      });
+    if (!oauthRes.ok) {
+      throw new HttpError(
+        oauthRes.status >= 500 ? 502 : 400,
+        HttpErrorCode.OAuthExchangeFailed,
+        `Failed to exchange code for token: ${oauthRes.status}`,
+      );
+    }
 
-      if (oauthRes.status !== 200)
-        throw new HttpError(
-          500,
-          HttpErrorCode.OAuthExchangeFailed,
-          `Failed to exchange code for token: ${oauthRes.status} ${oauthRes.statusText}`,
-        );
+    const parsed = tokenResponseSchema.safeParse(await oauthRes.json());
+    if (!parsed.success) {
+      throw new HttpError(
+        502,
+        HttpErrorCode.OAuthExchangeFailed,
+        "Unexpected token response",
+      );
+    }
+    return parsed.data;
+  }
 
-      const responseData: { access_token: string } = await oauthRes.json();
-
-      return { access_token: responseData.access_token };
-    },
-  };
+  return { handleLogin, handleLoginCallback };
 };
